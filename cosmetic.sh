@@ -6,6 +6,13 @@
 # faites sur le compte PRO. Sert UNIQUEMENT à équilibrer le camembert
 # "Activity Overview" du profil GitHub (commits / PRs / issues / reviews).
 #
+# Modes (BOT_MODE=standalone|sync|auto, voir lib/common.sh) :
+#   - sync      : miroir des PRs pro du jour (cappé MAX_PRS_PER_DAY) ;
+#                 1 issue le lundi si COSMETIC_ISSUES=true.
+#   - standalone: aucune PR (pas de compte pro à refléter) ; issues
+#                 uniquement si COSMETIC_ISSUES=true.
+#   - auto      : résolu par resolve_bot_mode (sync si compte pro configuré).
+#
 # Architecture identique à bot.sh : clone le repo cible dans TARGET_CLONE_DIR,
 # crée branches → commits → PRs → squash merge → delete branch. Issues créées
 # puis fermées immédiatement.
@@ -40,8 +47,9 @@ ISSUE_TITLES=(
 
 require_commands curl jq git
 load_env
-require_vars GITHUB_PRO_USER GITHUB_PRO_TOKEN GITHUB_PERSO_USER GITHUB_PERSO_EMAIL \
-    GITHUB_PERSO_REPO GITHUB_PERSO_TOKEN
+resolve_bot_mode
+require_vars GITHUB_PERSO_USER GITHUB_PERSO_EMAIL GITHUB_PERSO_REPO GITHUB_PERSO_TOKEN
+require_pro_vars_if_sync
 ISSUE_WEEKDAY="${ISSUE_WEEKDAY:-1}"  # 1 = lundi (jour où on crée 1 issue)
 
 # Run tardif (après minuit) : on lit les PRs de la VEILLE (une PR ne peut pas
@@ -49,36 +57,47 @@ ISSUE_WEEKDAY="${ISSUE_WEEKDAY:-1}"  # 1 = lundi (jour où on crée 1 issue)
 TODAY=$(target_date "%Y-%m-%d")
 WEEKDAY=$(target_date "%u")  # 1=lundi … 7=dimanche
 
-log "Compte pro : $GITHUB_PRO_USER"
+log "Mode       : $BOT_MODE"
 log "Repo cible : $GITHUB_PERSO_USER/$GITHUB_PERSO_REPO"
 log "Jour       : $TODAY (weekday=$WEEKDAY)"
 
-# --- Combien de PRs/issues sur le pro aujourd'hui ? ---
-response=$(query_contributions "$GITHUB_PRO_USER" "$GITHUB_PRO_TOKEN" \
-    "${TODAY}T00:00:00${TZ_OFFSET}" "${TODAY}T23:59:59${TZ_OFFSET}" \
-    "totalPullRequestContributions totalIssueContributions")
-pro_prs=$(echo "$response" | jq -r '.data.user.contributionsCollection.totalPullRequestContributions // 0')
-pro_issues=$(echo "$response" | jq -r '.data.user.contributionsCollection.totalIssueContributions // 0')
-log "Pro aujourd'hui : $pro_prs PR(s), $pro_issues issue(s)"
+# --- Combien de PRs/issues créer ? ---
+if [ "$BOT_MODE" = "sync" ]; then
+    # Miroir de l'activité pro du jour
+    response=$(query_contributions "$GITHUB_PRO_USER" "$GITHUB_PRO_TOKEN" \
+        "${TODAY}T00:00:00${TZ_OFFSET}" "${TODAY}T23:59:59${TZ_OFFSET}" \
+        "totalPullRequestContributions totalIssueContributions")
+    pro_prs=$(echo "$response" | jq -r '.data.user.contributionsCollection.totalPullRequestContributions // 0')
+    pro_issues=$(echo "$response" | jq -r '.data.user.contributionsCollection.totalIssueContributions // 0')
+    log "Pro aujourd'hui : $pro_prs PR(s), $pro_issues issue(s)"
 
-# --- Plan ---
-# PRs : mirror du pro, cappé à MAX_PRS_PER_DAY
-prs_to_create=$pro_prs
-[ "$prs_to_create" -gt "$MAX_PRS_PER_DAY" ] && {
-    log "Cap PRs : $prs_to_create → $MAX_PRS_PER_DAY"
-    prs_to_create=$MAX_PRS_PER_DAY
-}
+    # PRs : mirror du pro, cappé à MAX_PRS_PER_DAY
+    prs_to_create=$pro_prs
+    [ "$prs_to_create" -gt "$MAX_PRS_PER_DAY" ] && {
+        log "Cap PRs : $prs_to_create → $MAX_PRS_PER_DAY"
+        prs_to_create=$MAX_PRS_PER_DAY
+    }
+else
+    # Standalone : pas de compte pro à refléter → aucune PR falsifiée.
+    prs_to_create=0
+    pro_prs=0
+    pro_issues=0
+    log "Mode standalone : aucune PR falsifiée (pas de compte pro à refléter)"
+fi
 
-# Issues : 1 le lundi (et seulement si pas déjà créée aujourd'hui)
+# Issues : 1 le lundi (et seulement si pas déjà créée aujourd'hui),
+# uniquement si COSMETIC_ISSUES=true
 issues_to_create=0
-if [ "$WEEKDAY" = "$ISSUE_WEEKDAY" ]; then
+if [ "$COSMETIC_ISSUES" = "true" ] && [ "$WEEKDAY" = "$ISSUE_WEEKDAY" ]; then
     issues_to_create=1
 fi
 
 API_BASE="https://api.github.com/repos/${GITHUB_PERSO_USER}/${GITHUB_PERSO_REPO}"
 
 # Les PRs peuvent être désactivées dans les réglages du repo cible : on ne crée
-# alors que les issues (catchup.sh complète en commits les PRs non créées)
+# alors que les issues (catchup.sh complète en commits les PRs non créées).
+# Vérification uniquement si on prévoit d'en créer (évite un appel API inutile
+# en standalone).
 if [ "$prs_to_create" -gt 0 ]; then
     prs_enabled=$(curl -sS -H "Authorization: bearer $GITHUB_PERSO_TOKEN" "$API_BASE" \
         | jq -r '.has_pull_requests | tostring')
@@ -223,10 +242,12 @@ done
 success_fields=$(jq -nc \
     --arg prs "$prs_to_create" \
     --arg issues "$issues_to_create" \
+    --arg mode "$BOT_MODE" \
     --arg pro_prs "$pro_prs" \
     --arg pro_issues "$pro_issues" \
     --arg repo "$GITHUB_PERSO_USER/$GITHUB_PERSO_REPO" \
-    '[{name:"PRs créées (perso)", value:$prs, inline:true},
+    '[{name:"Mode", value:$mode, inline:true},
+      {name:"PRs créées (perso)", value:$prs, inline:true},
       {name:"Issues créées (perso)", value:$issues, inline:true},
       {name:"Référence pro (PRs/issues)", value:($pro_prs + " / " + $pro_issues), inline:false},
       {name:"Repo cible", value:$repo, inline:false}]')
