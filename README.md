@@ -19,6 +19,7 @@ A lightweight Bash toolkit that turns your personal GitHub profile into an hones
 
 - [Why this exists](#why-this-exists)
 - [How it works](#how-it-works)
+- [Modes: standalone vs sync](#modes-standalone-vs-sync)
 - [The scripts](#the-scripts)
 - [Quick start](#quick-start)
 - [Configuration reference](#configuration-reference)
@@ -72,6 +73,24 @@ This project (`commit-bot`) holds the **tooling** — scripts, config, README.
 The **target repo** (where commits land) is **separate**, defined by `GITHUB_PERSO_REPO` in `.env`. The bot clones the target locally to `~/.commit-bot-target/`, appends to a single file (`notes.md` by default), commits, and pushes.
 
 **The target repo's README is never touched.** Safe to use your profile repo as the target without destroying your profile bio.
+
+---
+
+## Modes: standalone vs sync
+
+`BOT_MODE` controls whether the bot needs a secondary ("pro") GitHub account:
+
+| | `standalone` | `sync` |
+|---|---|---|
+| Pro account (`GITHUB_PRO_USER` / `GITHUB_PRO_TOKEN`) | **not required** (ignored) | required |
+| `bot.sh` | random daily target between `MIN_COMMITS_PER_DAY` and `MAX_COMMITS_PER_DAY` | mirrors the pro account's real contribution count (capped) |
+| `catchup.sh` | refuses to run (nothing to catch up) | catches up missed pro contributions |
+| `backfill.sh` | refuses to run (no history to invent) | replays historical contributions |
+| `cosmetic.sh` | 0 fake PRs; issues only if `COSMETIC_ISSUES=true` | mirrors pro PRs/issues |
+| `weekly-summary.sh` | personal activity only | personal + pro sections |
+
+- `BOT_MODE=auto` (default): uses `sync` when the pro variables are set, otherwise `standalone`.
+- In GitHub Actions, set the `BOT_MODE` repository variable (defaults to `standalone`); the pro variables (`GH_PRO_USER`, `GH_PRO_TOKEN`) are optional.
 
 ---
 
@@ -143,7 +162,8 @@ $EDITOR .env
 ```
 
 Fill in:
-- Your work GitHub username and token
+- Your mode (`BOT_MODE`) — omit the pro account entirely in `standalone`
+- In `sync`: your work GitHub username and token
 - Your personal GitHub username, verified email, name, target repo name, and token
 - Your IANA timezone
 
@@ -206,8 +226,9 @@ flowchart TB
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `GITHUB_PRO_USER` | yes | Work GitHub username |
-| `GITHUB_PRO_TOKEN` | yes | PAT for the work account (read-only scopes) |
+| `BOT_MODE` | no (default `auto`) | `standalone`, `sync`, or `auto` — see [Modes](#modes-standalone-vs-sync) |
+| `GITHUB_PRO_USER` | sync only | Work GitHub username |
+| `GITHUB_PRO_TOKEN` | sync only | PAT for the work account (read-only scopes) |
 | `GITHUB_PERSO_USER` | yes | Personal GitHub username |
 | `GITHUB_PERSO_EMAIL` | yes | Email verified on your personal account |
 | `GITHUB_PERSO_NAME` | no | Display name for commits (wrap in quotes if it contains spaces) |
@@ -215,7 +236,8 @@ flowchart TB
 | `GITHUB_PERSO_TOKEN` | yes | PAT for the personal account (write scope on the target repo) |
 | `TARGET_CLONE_DIR` | no (default `~/.commit-bot-target`) | Local directory where the target repo is cloned |
 | `TARGET_LOG_FILE` | no (default `notes.md`) | File in the target repo that the bot appends to |
-| `MAX_COMMITS_PER_DAY` | no (default `10`) | Cap on mirrored commits per day |
+| `MAX_COMMITS_PER_DAY` | no (default `10`) | Cap on mirrored commits per day (sync) / upper bound of the daily target (standalone) |
+| `MIN_COMMITS_PER_DAY` | no (default `1`) | Daily floor (sync) / lower bound of the daily target (standalone) |
 | `TZ` | no (default `Africa/Lome`) | IANA timezone — must match your GitHub profile's timezone |
 
 ---
