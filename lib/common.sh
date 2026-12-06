@@ -229,8 +229,10 @@ push_target() {
 
 # --- Commits ---
 # Pool de messages des commits du bot (bot.sh / catchup.sh / backfill.sh).
-# catchup.sh s'en sert aussi pour reconnaître ces commits dans l'historique.
+# catchup.sh s'en sert aussi pour reconnaître ces commits dans l'historique :
+# ne jamais retirer ni reformuler une entrée existante (uniquement ajouter).
 COMMIT_MESSAGES=(
+    # --- entrées historiques (à conserver) ---
     "chore: daily activity log"
     "chore: routine maintenance"
     "chore: update activity log"
@@ -241,11 +243,64 @@ COMMIT_MESSAGES=(
     "docs: update notes"
     "docs: log update"
     "refactor: minor cleanup"
+    # --- chore ---
+    "chore: tidy up notes"
+    "chore: refresh log file"
+    "chore: daily bookkeeping"
+    "chore: keep notes current"
+    "chore: sweep stale lines"
+    "chore: routine cleanup pass"
+    "chore: maintain activity log"
+    "chore: daily upkeep"
+    "chore: sync log entries"
+    "chore: light housekeeping"
+    "chore: append log entry"
+    "chore: prune old notes"
+    "chore: normalize log format"
+    "chore: daily checkpoint"
+    "chore: routine touch-up"
+    # --- docs ---
+    "docs: polish wording"
+    "docs: clarify a section"
+    "docs: refresh examples"
+    "docs: fix phrasing"
+    "docs: expand notes"
+    "docs: reword intro"
+    "docs: update references"
+    "docs: small copy edit"
+    "docs: improve readability"
+    "docs: adjust formatting"
+    "docs: refine wording"
+    "docs: touch up prose"
+    # --- refactor ---
+    "refactor: simplify section"
+    "refactor: restructure notes"
+    "refactor: dedupe entries"
+    "refactor: streamline layout"
+    "refactor: tighten wording"
+    "refactor: regroup items"
+    "refactor: flatten structure"
+    "refactor: clean up flow"
+    "refactor: reduce noise"
+    "refactor: reorganize content"
+    # --- fix / style / perf / test ---
+    "fix: correct log timestamp"
+    "fix: broken list markup"
+    "fix: stray whitespace"
+    "style: consistent spacing"
+    "style: align list items"
+    "style: normalize headings"
+    "perf: trim log size"
+    "test: verify log format"
+    "build: ignore log artifacts"
+    "ci: skip empty runs"
 )
 
 # Titres des PRs de cosmetic.sh. catchup.sh s'en sert pour reconnaître leurs
 # commits squash (chaque PR cosmetic = 2 contributions : PR + squash).
+# Ne jamais retirer ni reformuler une entrée existante (uniquement ajouter).
 PR_TITLES=(
+    # --- entrées historiques (à conserver) ---
     "refactor: simplify activity logging"
     "chore: tidy notes formatting"
     "docs: clarify usage example"
@@ -256,14 +311,49 @@ PR_TITLES=(
     "chore: bump activity log"
     "fix: minor formatting"
     "refactor: collapse redundant lines"
+    # --- nouvelles entrées ---
+    "docs: expand setup guide"
+    "refactor: split long sections"
+    "chore: refresh stale notes"
+    "fix: inconsistent heading levels"
+    "docs: add missing details"
+    "refactor: extract shared wording"
+    "chore: reorder sections logically"
+    "docs: tighten explanations"
+    "fix: duplicated list item"
+    "refactor: merge overlapping notes"
+    "chore: archive old entries"
+    "docs: improve table layout"
+    "refactor: shorten verbose lines"
+    "fix: wrong cross-reference"
+    "chore: align note style"
+    "docs: rewrite unclear paragraph"
+    "refactor: group related items"
+    "chore: drop redundant headers"
+    "docs: fix broken link"
+    "refactor: simplify examples"
 )
 
-# Élément aléatoire d'un tableau, passé par son nom
+# Élément aléatoire d'un tableau, passé par son nom.
+# Évite de retomber deux fois de suite sur le même élément. Les appels se font
+# via $(...) (sous-shell) : une variable ne survivrait pas, donc l'état est
+# persisté dans un petit fichier du temp (un par tableau, échec silencieux).
 pick_from() {
     local ref="$1[@]"
     local arr=("${!ref}")
     local n=${#arr[@]}
-    echo "${arr[$((RANDOM % n))]}"
+    local idx=0
+    if [ "$n" -gt 1 ]; then
+        local state_file="${TMPDIR:-/tmp}/.commit-bot-lastpick-$1"
+        local last=""
+        [ -r "$state_file" ] && last=$(cat "$state_file" 2>/dev/null || true)
+        while :; do
+            idx=$((RANDOM % n))
+            [ "${arr[$idx]}" != "$last" ] && break
+        done
+        printf '%s' "${arr[$idx]}" > "$state_file" 2>/dev/null || true
+    fi
+    echo "${arr[$idx]}"
 }
 
 pick_message() {

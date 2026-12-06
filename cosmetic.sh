@@ -33,6 +33,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 # --- Pool de titres d'issues (style task tracker) ---
 # (les titres de PRs, PR_TITLES, sont dans lib/common.sh : catchup.sh s'en sert aussi)
 ISSUE_TITLES=(
+    # --- entrées historiques (à conserver) ---
     "Improve documentation clarity"
     "Add changelog entry"
     "Polish README formatting"
@@ -43,6 +44,32 @@ ISSUE_TITLES=(
     "Add usage example"
     "Update notes"
     "Cleanup unused imports"
+    # --- nouvelles entrées ---
+    "Document setup steps"
+    "Clarify configuration options"
+    "Add missing examples"
+    "Fix broken links"
+    "Improve section headings"
+    "Reduce duplication in notes"
+    "Simplify wording"
+    "Update outdated references"
+    "Reorganize table of contents"
+    "Add troubleshooting section"
+    "Standardize formatting"
+    "Remove redundant content"
+    "Improve readability"
+    "Consolidate related sections"
+    "Fix inconsistent style"
+    "Expand FAQ"
+    "Review terminology"
+    "Streamline examples"
+    "Check spelling"
+    "Update dependencies list"
+    "Improve log messages"
+    "Add contribution guidelines"
+    "Clarify naming conventions"
+    "Trim verbose descriptions"
+    "Sync docs with behavior"
 )
 
 require_commands curl jq git
