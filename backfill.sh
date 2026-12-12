@@ -5,16 +5,12 @@
 # Récupère les contributions passées du compte GitHub PRO et génère des
 # commits historiques dans le repo CIBLE (avec leurs dates d'origine).
 #
-# Mode sync uniquement (BOT_MODE=sync) : sans compte pro, il n'y a pas
-# d'historique à reproduire — le script refuse de s'exécuter en standalone
-# plutôt que d'inventer des données.
-#
 # Architecture identique à bot.sh :
 #   - Les commits sont créés dans TARGET_CLONE_DIR (clone du repo cible),
 #     dans TARGET_LOG_FILE (notes.md), pas dans ce projet.
 #   - Le README du repo cible n'est JAMAIS touché.
 #
-# Usage (mode sync) :
+# Usage :
 #   ./backfill.sh --from YYYY-MM-DD --to YYYY-MM-DD [--dry-run] [--no-cap]
 #
 # Limites :
@@ -50,15 +46,8 @@ done
 
 require_commands curl jq git
 load_env
-resolve_bot_mode
-require_vars GITHUB_PERSO_USER GITHUB_PERSO_EMAIL GITHUB_PERSO_REPO GITHUB_PERSO_TOKEN
-
-# Le backfill reproduit un HISTORIQUE pro : il n'a de sens qu'en mode sync.
-# En standalone, on n'invente jamais un historique qui n'existe pas.
-if [ "$BOT_MODE" != "sync" ]; then
-    fail "backfill.sh nécessite le mode sync (BOT_MODE=sync) avec un compte pro configuré (GITHUB_PRO_USER + GITHUB_PRO_TOKEN). En mode standalone, il n'y a pas d'historique pro à reproduire — utilise bot.sh et catchup.sh pour l'activité quotidienne."
-fi
-require_vars GITHUB_PRO_USER GITHUB_PRO_TOKEN
+require_vars GITHUB_PRO_USER GITHUB_PRO_TOKEN GITHUB_PERSO_USER GITHUB_PERSO_EMAIL \
+    GITHUB_PERSO_REPO GITHUB_PERSO_TOKEN
 
 log "Compte pro   : $GITHUB_PRO_USER"
 log "Repo cible   : $GITHUB_PERSO_USER/$GITHUB_PERSO_REPO"
@@ -68,10 +57,15 @@ log "Période      : $FROM → $TO (TZ=$TZ, offset=$TZ_OFFSET)"
 $DRY_RUN && log "Mode DRY-RUN : aucun commit ni push"
 $NO_CAP  && log "Mode NO-CAP : cap MAX_COMMITS_PER_DAY ignoré"
 
-# --- Contributions pro de la période (mode sync) ---
-response=$(query_contributions "$GITHUB_PRO_USER" "$GITHUB_PRO_TOKEN" \
+# --- Contributions pro de la période ---
+# backfill.sh a besoin du pro (il rejoue son historique) : si le compte pro
+# est indisponible, on échoue proprement (embed Discord rouge) au lieu de
+# continuer avec des données vides.
+if ! response=$(query_contributions "$GITHUB_PRO_USER" "$GITHUB_PRO_TOKEN" \
     "${FROM}T00:00:00${TZ_OFFSET}" "${TO}T23:59:59${TZ_OFFSET}" \
-    "contributionCalendar{totalContributions weeks{contributionDays{date contributionCount}}}")
+    "contributionCalendar{totalContributions weeks{contributionDays{date contributionCount}}}"); then
+    fail "Compte pro indisponible : backfill impossible (cette commande exige le compte pro)."
+fi
 
 days=$(echo "$response" | jq -r '
     .data.user.contributionsCollection.contributionCalendar.weeks[].contributionDays[]
@@ -83,6 +77,7 @@ if [ -z "$days" ]; then
     log "Aucune contribution pro trouvée dans la période. Rien à faire."
     exit 0
 fi
+
 day_count=$(echo "$days" | wc -l | tr -d ' ')
 raw_total=$(echo "$days" | awk '{s+=$2} END {print s}')
 

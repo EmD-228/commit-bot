@@ -11,6 +11,10 @@ cron.log
 # Anciens artefacts (legacy)
 output.txt
 
+# Sorties de tests
+tests/out.log
+tests/*.log
+
 # macOS
 .DS_Store
 

@@ -74,7 +74,7 @@ load_env() {
         GITHUB_PERSO_NAME GITHUB_PERSO_REPO GITHUB_PERSO_TOKEN \
         TARGET_CLONE_DIR TARGET_LOG_FILE TZ DISCORD_WEBHOOK_URL \
         MAX_COMMITS_PER_DAY MIN_COMMITS_PER_DAY MAX_PRS_PER_DAY \
-        LOOKBACK_DAYS ISSUE_WEEKDAY LATE_RUN_CUTOFF_HOUR BOT_MODE COSMETIC_ISSUES
+        LOOKBACK_DAYS ISSUE_WEEKDAY LATE_RUN_CUTOFF_HOUR
 
     GITHUB_PERSO_NAME="${GITHUB_PERSO_NAME:-}"
     TARGET_CLONE_DIR="${TARGET_CLONE_DIR:-$HOME/.commit-bot-target}"
@@ -92,40 +92,6 @@ require_vars() {
     for v in "$@"; do
         [ -n "${!v:-}" ] || fail "$v manquant (.env ou variables GitHub Actions)"
     done
-}
-
-# --- Mode de fonctionnement ---
-# BOT_MODE détermine si le bot dépend d'un compte pro (source de synchro) :
-#   - standalone : AUCUNE dépendance au compte pro. Le bot génère l'activité
-#     du compte perso de manière autonome (baseline MIN_COMMITS_PER_DAY).
-#   - sync       : miroir du compte pro (comportement historique). Requiert
-#     GITHUB_PRO_USER et GITHUB_PRO_TOKEN.
-#   - auto       (défaut quand BOT_MODE est absent) : sync si le compte pro
-#     est configuré, sinon standalone. Garantit la rétrocompatibilité et un
-#     fonctionnement autonome par défaut quand le pro a disparu.
-resolve_bot_mode() {
-    local mode="${BOT_MODE:-auto}"
-    case "$mode" in
-        standalone|sync) BOT_MODE="$mode" ;;
-        auto|"")
-            if [ -n "${GITHUB_PRO_USER:-}" ] && [ -n "${GITHUB_PRO_TOKEN:-}" ]; then
-                BOT_MODE="sync"
-            else
-                BOT_MODE="standalone"
-            fi
-            ;;
-        *) fail "BOT_MODE invalide : '$mode' (valeurs acceptées : standalone, sync, auto)" ;;
-    esac
-    export BOT_MODE
-    log "Mode : $BOT_MODE"
-}
-
-# En mode sync, le compte pro est obligatoire. En standalone, il est
-# volontairement ignoré (absent, supprimé ou token expiré : pas bloquant).
-require_pro_vars_if_sync() {
-    if [ "$BOT_MODE" = "sync" ]; then
-        require_vars GITHUB_PRO_USER GITHUB_PRO_TOKEN
-    fi
 }
 
 # --- Dates ---
@@ -156,8 +122,10 @@ target_date() {
 # --- API GitHub ---
 # Interroge contributionsCollection d'un utilisateur sur une période.
 # Args : login, token, from (ISO), to (ISO), champs à sélectionner
-# Stdout : la réponse JSON. Échoue sur erreur API ou utilisateur introuvable :
-# ne jamais continuer avec des compteurs à 0 par défaut.
+# Stdout : la réponse JSON. Retourne 1 sur erreur API ou utilisateur
+# introuvable (message sur stderr, SANS arrêter le script ni notifier
+# Discord) : c'est à l'appelant de décider — fail, ou repli gracieux
+# quand le compte pro est indisponible (désactivé, token expiré...).
 query_contributions() {
     local login="$1" token="$2" from="$3" to="$4" fields="$5"
     local payload resp
@@ -170,10 +138,13 @@ query_contributions() {
         -X POST -d "$payload" \
         https://api.github.com/graphql)
     if echo "$resp" | jq -e '.errors' >/dev/null 2>&1; then
-        fail "API GitHub ($login) : $(echo "$resp" | jq -c '.errors')"
+        echo "[$BOT_TAG] ERREUR : API GitHub ($login) : $(echo "$resp" | jq -c '.errors')" >&2
+        return 1
     fi
-    echo "$resp" | jq -e '.data.user' >/dev/null 2>&1 \
-        || fail "API GitHub : utilisateur '$login' introuvable ou réponse invalide : $(echo "$resp" | jq -c '.message // .' 2>/dev/null || echo "$resp")"
+    if ! echo "$resp" | jq -e '.data.user' >/dev/null 2>&1; then
+        echo "[$BOT_TAG] ERREUR : API GitHub : utilisateur '$login' introuvable ou réponse invalide : $(echo "$resp" | jq -c '.message // .' 2>/dev/null || echo "$resp")" >&2
+        return 1
+    fi
     echo "$resp"
 }
 
@@ -186,8 +157,7 @@ mask_token() {
 # Clone le repo cible si besoin, s'y place, l'aligne sur le remote et pose
 # l'identité perso. Définit PUSH_URL et DEFAULT_BRANCH.
 prepare_target_clone() {
-    # TARGET_PUSH_URL permet de rediriger les pushes (tests, miroirs locaux).
-    PUSH_URL="${TARGET_PUSH_URL:-https://${GITHUB_PERSO_USER}:${GITHUB_PERSO_TOKEN}@github.com/${GITHUB_PERSO_USER}/${GITHUB_PERSO_REPO}.git}"
+    PUSH_URL="https://${GITHUB_PERSO_USER}:${GITHUB_PERSO_TOKEN}@github.com/${GITHUB_PERSO_USER}/${GITHUB_PERSO_REPO}.git"
 
     if [ ! -d "$TARGET_CLONE_DIR/.git" ]; then
         log "Premier run : clonage de $GITHUB_PERSO_USER/$GITHUB_PERSO_REPO..."

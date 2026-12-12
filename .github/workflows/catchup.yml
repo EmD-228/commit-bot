@@ -2,8 +2,7 @@ name: catchup
 
 # Tourne le matin (07:00 UTC = 07:00 Lomé) pour rattraper les contributions
 # du pro qui auraient été manquées par bot.sh (cas typique : PRs mergées
-# pendant la nuit). Requiert le mode sync (BOT_MODE=sync) : en standalone,
-# catchup.sh refuse de s'exécuter (pas d'historique pro à rattraper).
+# pendant la nuit).
 
 on:
   schedule:
@@ -26,7 +25,6 @@ jobs:
 
       - name: Run catchup.sh
         env:
-          BOT_MODE:           ${{ vars.BOT_MODE || 'standalone' }}
           GITHUB_PRO_USER:    ${{ vars.GH_PRO_USER }}
           GITHUB_PRO_TOKEN:   ${{ secrets.GH_PRO_TOKEN }}
           GITHUB_PERSO_USER:  ${{ vars.GH_PERSO_USER }}

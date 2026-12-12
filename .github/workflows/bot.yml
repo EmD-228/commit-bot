@@ -1,7 +1,6 @@
 name: bot
 
-# Daily mirror du compte pro vers le repo cible (mode sync), ou baseline
-# MIN/MAX commits (mode standalone). Voir README (BOT_MODE).
+# Daily mirror du compte pro vers le repo cible.
 # Schedule : 22:00 UTC = 22:00 Lomé (Africa/Lome est UTC+0). En pratique le
 # run part souvent après minuit : bot.sh traite alors la veille (antidaté).
 
@@ -37,7 +36,6 @@ jobs:
 
       - name: Run bot.sh
         env:
-          BOT_MODE:           ${{ vars.BOT_MODE || 'standalone' }}
           GITHUB_PRO_USER:    ${{ vars.GH_PRO_USER }}
           GITHUB_PRO_TOKEN:   ${{ secrets.GH_PRO_TOKEN }}
           GITHUB_PERSO_USER:  ${{ vars.GH_PERSO_USER }}
