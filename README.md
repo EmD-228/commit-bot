@@ -19,8 +19,8 @@ A lightweight Bash toolkit that turns your personal GitHub profile into an hones
 
 - [Why this exists](#why-this-exists)
 - [How it works](#how-it-works)
-- [Modes: standalone vs sync](#modes-standalone-vs-sync)
 - [The scripts](#the-scripts)
+- [If the Pro account is disabled](#if-the-pro-account-is-disabled)
 - [Quick start](#quick-start)
 - [Configuration reference](#configuration-reference)
 - [Generating GitHub tokens](#generating-github-tokens)
@@ -76,24 +76,6 @@ The **target repo** (where commits land) is **separate**, defined by `GITHUB_PER
 
 ---
 
-## Modes: standalone vs sync
-
-`BOT_MODE` controls whether the bot needs a secondary ("pro") GitHub account:
-
-| | `standalone` | `sync` |
-|---|---|---|
-| Pro account (`GITHUB_PRO_USER` / `GITHUB_PRO_TOKEN`) | **not required** (ignored) | required |
-| `bot.sh` | random daily target between `MIN_COMMITS_PER_DAY` and `MAX_COMMITS_PER_DAY` | mirrors the pro account's real contribution count (capped) |
-| `catchup.sh` | refuses to run (nothing to catch up) | catches up missed pro contributions |
-| `backfill.sh` | refuses to run (no history to invent) | replays historical contributions |
-| `cosmetic.sh` | 0 fake PRs; issues only if `COSMETIC_ISSUES=true` | mirrors pro PRs/issues |
-| `weekly-summary.sh` | personal activity only | personal + pro sections |
-
-- `BOT_MODE=auto` (default): uses `sync` when the pro variables are set, otherwise `standalone`.
-- In GitHub Actions, set the `BOT_MODE` repository variable (defaults to `standalone`); the pro variables (`GH_PRO_USER`, `GH_PRO_TOKEN`) are optional.
-
----
-
 ## The scripts
 
 | Script | Purpose | When it runs | Output |
@@ -102,6 +84,26 @@ The **target repo** (where commits land) is **separate**, defined by `GITHUB_PER
 | [`backfill.sh`](backfill.sh) | One-shot: replays historical contributions onto the target repo with their **original dates** | Manual, after setup | Bulk fill of past N months |
 
 Recommended setup: `bot.sh` on cron (forward-looking, automated) plus a one-time `backfill.sh` run to fill in history.
+
+---
+
+## If the Pro account is disabled
+
+Your work account can be closed, suspended, or simply lose access to its token. The automated scripts **do not fail** in that case: they detect it and fall back to a standalone mode on your personal account.
+
+| Script | Behaviour when the Pro account is unavailable |
+|---|---|
+| [`bot.sh`](bot.sh) | Creates `MIN_COMMITS_PER_DAY` fictional commits per day (default: 1) instead of mirroring the Pro count. Exits 0. |
+| [`catchup.sh`](catchup.sh) | Nothing to catch up (the Pro history is unreadable). Posts a "no-op" Discord message. Exits 0. |
+| [`cosmetic.sh`](cosmetic.sh) | Creates no PRs (there is no Pro activity to mirror); the scheduled issue is still created. Exits 0. |
+| [`weekly-summary.sh`](weekly-summary.sh) | The weekly recap omits the Pro section and shows `Compte pro — indisponible (mode autonome)`. Exits 0. |
+| [`backfill.sh`](backfill.sh) | **Still fails** — it replays the Pro history, so it genuinely needs the Pro account. |
+
+No configuration change is required: the fallback is detected at runtime, on every run. If the Pro account comes back, the next run automatically switches back to mirroring it.
+
+The Discord reports say `indisponible (mode autonome)` so you can tell at a glance which mode produced the commits.
+
+> The interactive CLI (`./commit-bot`) still requires the Pro account: it is a one-shot copy of the Pro history, so there is nothing to fall back to.
 
 ---
 
@@ -162,8 +164,7 @@ $EDITOR .env
 ```
 
 Fill in:
-- Your mode (`BOT_MODE`) — omit the pro account entirely in `standalone`
-- In `sync`: your work GitHub username and token
+- Your work GitHub username and token
 - Your personal GitHub username, verified email, name, target repo name, and token
 - Your IANA timezone
 
@@ -226,9 +227,8 @@ flowchart TB
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `BOT_MODE` | no (default `auto`) | `standalone`, `sync`, or `auto` — see [Modes](#modes-standalone-vs-sync) |
-| `GITHUB_PRO_USER` | sync only | Work GitHub username |
-| `GITHUB_PRO_TOKEN` | sync only | PAT for the work account (read-only scopes) |
+| `GITHUB_PRO_USER` | yes | Work GitHub username |
+| `GITHUB_PRO_TOKEN` | yes | PAT for the work account (read-only scopes) |
 | `GITHUB_PERSO_USER` | yes | Personal GitHub username |
 | `GITHUB_PERSO_EMAIL` | yes | Email verified on your personal account |
 | `GITHUB_PERSO_NAME` | no | Display name for commits (wrap in quotes if it contains spaces) |
@@ -236,8 +236,7 @@ flowchart TB
 | `GITHUB_PERSO_TOKEN` | yes | PAT for the personal account (write scope on the target repo) |
 | `TARGET_CLONE_DIR` | no (default `~/.commit-bot-target`) | Local directory where the target repo is cloned |
 | `TARGET_LOG_FILE` | no (default `notes.md`) | File in the target repo that the bot appends to |
-| `MAX_COMMITS_PER_DAY` | no (default `10`) | Cap on mirrored commits per day (sync) / upper bound of the daily target (standalone) |
-| `MIN_COMMITS_PER_DAY` | no (default `1`) | Daily floor (sync) / lower bound of the daily target (standalone) |
+| `MAX_COMMITS_PER_DAY` | no (default `10`) | Cap on mirrored commits per day |
 | `TZ` | no (default `Africa/Lome`) | IANA timezone — must match your GitHub profile's timezone |
 
 ---

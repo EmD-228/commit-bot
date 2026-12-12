@@ -240,9 +240,12 @@ year="${START:0:4}"
 while [ "$year" -le "${END:0:4}" ]; do
     from="$year-01-01"; if [[ "$from" < "$START" ]]; then from="$START"; fi
     to="$year-12-31";   if [[ "$END" < "$to" ]];   then to="$END"; fi
-    resp=$(query_contributions "$GITHUB_PRO_USER" "$GITHUB_PRO_TOKEN" \
+    if ! resp=$(query_contributions "$GITHUB_PRO_USER" "$GITHUB_PRO_TOKEN" \
         "${from}T00:00:00${TZ_OFFSET}" "${to}T23:59:59${TZ_OFFSET}" \
-        "contributionCalendar{weeks{contributionDays{date contributionCount}}}")
+        "contributionCalendar{weeks{contributionDays{date contributionCount}}}"); then
+        echo "Erreur : impossible de lire les contributions de $GITHUB_PRO_USER (compte pro indisponible ?)." >&2
+        exit 1
+    fi
     days="${days}$(echo "$resp" | jq -r --arg f "$from" --arg t "$to" '
         .data.user.contributionsCollection.contributionCalendar.weeks[].contributionDays[]
         | select(.contributionCount > 0 and .date >= $f and .date <= $t)

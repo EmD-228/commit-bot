@@ -18,7 +18,6 @@ jobs:
 
       - name: Run weekly-summary.sh
         env:
-          BOT_MODE:           ${{ vars.BOT_MODE || 'standalone' }}
           GITHUB_PRO_USER:    ${{ vars.GH_PRO_USER }}
           GITHUB_PRO_TOKEN:   ${{ secrets.GH_PRO_TOKEN }}
           GITHUB_PERSO_USER:  ${{ vars.GH_PERSO_USER }}

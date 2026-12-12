@@ -15,20 +15,15 @@
 #     TARGET_LOG_FILE (par défaut notes.md), commit & push. README intact.
 #
 # Comportement :
-#   1. Mode sync (BOT_MODE=sync) : lit le nombre de contributions du jour sur
-#      le compte GitHub PRO via GraphQL.
-#      Mode standalone (BOT_MODE=standalone, défaut sans compte pro) : aucune
-#      requête pro, génère MIN_COMMITS_PER_DAY commits.
-#   2. Génère les commits correspondants dans le repo cible, moins les
-#      contributions que cosmetic.sh produira pour les PRs (2 par PR, sync).
+#   1. Lit le nombre de contributions du jour sur le compte GitHub PRO via GraphQL.
+#   2. Génère autant de commits dans le repo cible, moins les contributions
+#      que cosmetic.sh produira pour les PRs (2 par PR).
 #   3. Push avec l'identité PERSO.
 #
-# NE LIT JAMAIS le contenu des commits pro — uniquement les compteurs (sync).
+# NE LIT JAMAIS le contenu de tes commits pro — uniquement les compteurs.
 #
 # Cron :
 #   0 23 * * * /bin/bash /<chemin-absolu>/commit-bot/bot.sh >> bot.log 2>&1
-#
-# Mode : BOT_MODE=sync (miroir pro) ou standalone (autonome, défaut sans pro).
 #
 
 set -euo pipefail
@@ -40,11 +35,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 require_commands curl jq git
 load_env
-resolve_bot_mode
-require_vars GITHUB_PERSO_USER GITHUB_PERSO_EMAIL GITHUB_PERSO_REPO GITHUB_PERSO_TOKEN
-require_pro_vars_if_sync
+require_vars GITHUB_PRO_USER GITHUB_PRO_TOKEN GITHUB_PERSO_USER GITHUB_PERSO_EMAIL \
+    GITHUB_PERSO_REPO GITHUB_PERSO_TOKEN
 MIN_COMMITS_PER_DAY="${MIN_COMMITS_PER_DAY:-1}"
 
+log "Compte pro   : $GITHUB_PRO_USER"
 log "Repo cible   : $GITHUB_PERSO_USER/$GITHUB_PERSO_REPO"
 log "Clone local  : $TARGET_CLONE_DIR"
 log "Fichier log  : $TARGET_LOG_FILE"
@@ -63,13 +58,19 @@ FROM="${TODAY}T00:00:00${TZ_OFFSET}"
 TO="${TODAY}T23:59:59${TZ_OFFSET}"
 log "Fenêtre      : $FROM → $TO"
 
-# --- Contributions pro (mode sync uniquement) ---
-# En mode standalone : aucune requête vers le compte pro (absent, supprimé ou
-# token expiré ne doit pas bloquer). L'objectif du jour = MIN_COMMITS_PER_DAY,
-# plafonné par MAX_COMMITS_PER_DAY. Aucune PR réservée à cosmetic.sh.
-if [ "$BOT_MODE" = "sync" ]; then
-    response=$(query_contributions "$GITHUB_PRO_USER" "$GITHUB_PRO_TOKEN" "$FROM" "$TO" \
-        "totalPullRequestContributions contributionCalendar{totalContributions}")
+# --- Contributions pro ---
+# Si le compte pro est indisponible (désactivé, token expiré...), on ne
+# plante pas : on bascule sur les commits fictifs (baseline) et on le
+# signale dans les logs et le rapport Discord.
+PRO_AVAILABLE=true
+if ! response=$(query_contributions "$GITHUB_PRO_USER" "$GITHUB_PRO_TOKEN" "$FROM" "$TO" \
+    "totalPullRequestContributions contributionCalendar{totalContributions}" 2>&1); then
+    PRO_AVAILABLE=false
+    log "Compte pro indisponible — bascule en commits fictifs"
+    log "  (${response#[$BOT_TAG] ERREUR : })"
+fi
+
+if $PRO_AVAILABLE; then
     pro_total=$(echo "$response" | jq -r '.data.user.contributionsCollection.contributionCalendar.totalContributions // 0')
     pro_prs=$(echo "$response" | jq -r '.data.user.contributionsCollection.totalPullRequestContributions // 0')
     log "Contributions pro aujourd'hui : $pro_total (dont $pro_prs PR(s))"
@@ -84,11 +85,13 @@ if [ "$BOT_MODE" = "sync" ]; then
     [ "$total" -lt 0 ] && total=0
     [ "$reserved" -gt 0 ] && log "Réservé à cosmetic.sh : $reserved contribution(s) ($cosmetic_prs PR(s)) → $total commit(s)"
 else
-    pro_total=0
+    # Pas de compte pro : commits fictifs à la baseline, rien de réservé
+    # à cosmetic.sh (pas de PR à refléter).
+    # pro_total n'est utilisé que pour l'affichage Discord.
+    pro_total="indisponible (mode autonome)"
     pro_prs=0
     reserved=0
     total=$MIN_COMMITS_PER_DAY
-    log "Mode autonome : objectif du jour = $total commit(s) (MIN_COMMITS_PER_DAY)"
 fi
 
 if [ "$total" -gt "$MAX_COMMITS_PER_DAY" ]; then
@@ -101,8 +104,6 @@ if [ "$reserved" -eq 0 ] && [ "$total" -lt "$MIN_COMMITS_PER_DAY" ]; then
     log "Baseline appliqué : $total → $MIN_COMMITS_PER_DAY (au moins 1 commit par jour)"
     total=$MIN_COMMITS_PER_DAY
 fi
-# Sécurité : en standalone, la baseline ne doit jamais dépasser le cap
-[ "$total" -gt "$MAX_COMMITS_PER_DAY" ] && total=$MAX_COMMITS_PER_DAY
 
 # --- État (dans PROJECT_DIR pour que le clone reste lisible) ---
 state_file="$PROJECT_DIR/.bot_state"
@@ -122,10 +123,9 @@ to_create=$((total - already))
 
 if [ "$to_create" -le 0 ]; then
     log "Rien à faire (déjà créés aujourd'hui : $already / total : $total)"
-    noop_fields=$(jq -nc --arg pro "$pro_total" --arg done "$already" --arg repo "$GITHUB_PERSO_USER/$GITHUB_PERSO_REPO" --arg mode "$BOT_MODE" \
-        '[{name:"Mode", value:$mode, inline:true},
-          {name:"Contributions pro", value:$pro, inline:true},
-          {name:"Déjà créés aujourd'\''hui", value:$done, inline:true},
+    noop_fields=$(jq -nc --arg pro "$pro_total" --arg done "$already" --arg repo "$GITHUB_PERSO_USER/$GITHUB_PERSO_REPO" \
+        '[{name:"Contributions pro", value:$pro, inline:true},
+          {name:"Déjà miroirées", value:$done, inline:true},
           {name:"Repo cible", value:$repo, inline:false}]')
     notify_discord "Commit Bot — No-op" "Aucun nouveau commit à créer aujourd'hui." "$COLOR_NOOP" "$noop_fields"
     exit 0
@@ -154,9 +154,8 @@ echo "$TODAY $total" > "$state_file"
 
 log "Terminé : $to_create commit(s) poussé(s) sur $GITHUB_PERSO_USER/$GITHUB_PERSO_REPO@$DEFAULT_BRANCH"
 
-success_fields=$(jq -nc --arg pro "$pro_total" --arg created "$to_create" --arg repo "$GITHUB_PERSO_USER/$GITHUB_PERSO_REPO" --arg branch "$DEFAULT_BRANCH" --arg mode "$BOT_MODE" \
-    '[{name:"Mode", value:$mode, inline:true},
-      {name:"Contributions pro", value:$pro, inline:true},
+success_fields=$(jq -nc --arg pro "$pro_total" --arg created "$to_create" --arg repo "$GITHUB_PERSO_USER/$GITHUB_PERSO_REPO" --arg branch "$DEFAULT_BRANCH" \
+    '[{name:"Contributions pro", value:$pro, inline:true},
       {name:"Commits créés", value:$created, inline:true},
       {name:"Repo cible", value:($repo + " (" + $branch + ")"), inline:false}]')
-notify_discord "Commit Bot — Daily Sync" "Synchronisation quotidienne réussie ($BOT_MODE)." "$COLOR_SUCCESS" "$success_fields"
+notify_discord "Commit Bot — Daily Sync" "Synchronisation quotidienne réussie." "$COLOR_SUCCESS" "$success_fields"
